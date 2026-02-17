@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -19,13 +20,16 @@ func main() {
 
 	r := gin.New()
 	
-	limiter := ratelimit.NewLimiter()
+	// limiter := ratelimit.NewLimiter()
+	limiter := ratelimit.NewRedisLimiter(redis.Client, 5, 10*time.Second)
 
 	
 	r.Use(gin.Recovery())
 	r.Use(middleware.RequestID())
 	r.Use(middleware.Logging())
 	r.Use(middleware.APIKeyAuth())
+
+	// r.Use(limiter.Middleware())
 	r.Use(limiter.Middleware())
 	
 
