@@ -20,8 +20,9 @@ func main() {
 
 	r := gin.New()
 	
-	// limiter := ratelimit.NewLimiter()
-	limiter := ratelimit.NewRedisLimiter(redis.Client, 5, 10*time.Second)
+	// limiter := ratelimit.NewLimiter() // lack of centralized limiting inside multiple gateway instances
+	// limiter := ratelimit.NewRedisLimiter(redis.Client, 5, 10*time.Second) //boundry burst problem
+	limiter := ratelimit.NewSlidingWindowLimiter(redis.Client, 5, 10*time.Second) // sliding window rate limiter
 
 	
 	r.Use(gin.Recovery())
