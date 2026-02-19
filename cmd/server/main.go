@@ -8,9 +8,9 @@ import (
 
 	"api-gateway/internal/config"
 	"api-gateway/internal/health"
-	"api-gateway/internal/redis"
 	"api-gateway/internal/middleware"
 	"api-gateway/internal/ratelimit"
+	"api-gateway/internal/redis"
 )
 
 func main() {
@@ -19,20 +19,18 @@ func main() {
 	redis.Init(cfg.RedisAddr)
 
 	r := gin.New()
-	
+
 	// limiter := ratelimit.NewLimiter() // lack of centralized limiting inside multiple gateway instances
 	// limiter := ratelimit.NewRedisLimiter(redis.Client, 5, 10*time.Second) //boundry burst problem
-	limiter := ratelimit.NewSlidingWindowLimiter(redis.Client, 5, 10*time.Second) // sliding window rate limiter
+	// limiter := ratelimit.NewSlidingWindowLimiter(redis.Client, 5, 10*time.Second) // non atomic ops
+	limiter := ratelimit.NewSlidingLuaLimiter(redis.Client, 5, 10*time.Second)
 
-	
 	r.Use(gin.Recovery())
 	r.Use(middleware.RequestID())
 	r.Use(middleware.Logging())
 	r.Use(middleware.APIKeyAuth())
 
-	// r.Use(limiter.Middleware())
 	r.Use(limiter.Middleware())
-	
 
 	r.GET("/health", health.Handler)
 
