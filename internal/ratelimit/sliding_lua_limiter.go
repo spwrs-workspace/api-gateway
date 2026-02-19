@@ -34,21 +34,18 @@ local member = ARGV[4]
 
 local window_start = now - window
 
--- remove old entries
 redis.call("ZREMRANGEBYSCORE", key, 0, window_start)
 
--- count current entries
 local count = redis.call("ZCARD", key)
 
 if count >= limit then
-	return 0
+	return {0, count}
 end
 
--- add new request
 redis.call("ZADD", key, now, member)
 redis.call("EXPIRE", key, math.floor(window / 1000))
 
-return 1
+return {1, count + 1}
 `)
 
 func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
@@ -61,6 +58,32 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		member := uuid.NewString()
 
 		ctx := context.Background()
+
+		// result, err := slidingLuaScript.Run(
+		// 	ctx,
+		// 	l.client,
+		// 	[]string{key},
+		// 	now,
+		// 	l.window.Milliseconds(),
+		// 	l.limit,
+		// 	member,
+		// ).Result()
+
+		// if err != nil {
+		// 	c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+		// 		"error": "rate limiter error",
+		// 	})
+		// 	return
+		// }
+
+		// allowed := result.(int64)
+
+		// if allowed == 0 {
+		// 	c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+		// 		"error": "rate limit exceeded",
+		// 	})
+		// 	return
+		// }
 
 		result, err := slidingLuaScript.Run(
 			ctx,
@@ -79,15 +102,25 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 			return
 		}
 
-		allowed := result.(int64)
+		res := result.([]interface{})
+		allowed := res[0].(int64)
+		currentCount := res[1].(int64)
+
+		remaining := l.limit - int(currentCount)
+
+		resetTime := now + l.window.Milliseconds()
+
+		c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", l.limit))
+		c.Header("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
+		c.Header("X-RateLimit-Reset", fmt.Sprintf("%d", resetTime))
 
 		if allowed == 0 {
+			c.Header("Retry-After", fmt.Sprintf("%f", l.window.Seconds()))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error": "rate limit exceeded",
 			})
 			return
 		}
-
 		c.Next()
 	}
 }
