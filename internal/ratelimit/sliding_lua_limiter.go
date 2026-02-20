@@ -5,25 +5,39 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
+// type SlidingLuaLimiter struct {
+// 	client *redis.Client
+// 	limit  int
+// 	window time.Duration
+// }
+
 type SlidingLuaLimiter struct {
-	client *redis.Client
-	limit  int
-	window time.Duration
+	client       *redis.Client
+	policyConfig PolicyConfig
 }
 
-func NewSlidingLuaLimiter(client *redis.Client, limit int, window time.Duration) *SlidingLuaLimiter {
+
+// func NewSlidingLuaLimiter(client *redis.Client, limit int, window time.Duration) *SlidingLuaLimiter {
+// 	return &SlidingLuaLimiter{
+// 		client: client,
+// 		limit:  limit,
+// 		window: window,
+// 	}
+// }
+func NewSlidingLuaLimiter(client *redis.Client, config PolicyConfig) *SlidingLuaLimiter {
 	return &SlidingLuaLimiter{
-		client: client,
-		limit:  limit,
-		window: window,
+		client:       client,
+		policyConfig: config,
 	}
 }
+
 
 var slidingLuaScript = redis.NewScript(`
 local key = KEYS[1]
@@ -51,8 +65,26 @@ return {1, count + 1}
 func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 
+		// apiKey := c.GetHeader("X-API-Key")
 		apiKey := c.GetHeader("X-API-Key")
-		key := fmt.Sprintf("rate_limit:%s", apiKey)
+		route := c.FullPath()
+		tier := detectTier(apiKey)
+
+		routePolicies, ok := l.policyConfig.Routes[route]
+		if !ok {
+			c.Next()
+			return
+		}
+
+		policy, ok := routePolicies[tier]
+		if !ok {
+			c.Next()
+			return
+		}
+
+		// key := fmt.Sprintf("rate_limit:%s", apiKey)
+		key := fmt.Sprintf("rate_limit:%s:%s:%s", route, tier, apiKey)
+
 
 		now := time.Now().UnixMilli()
 		member := uuid.NewString()
@@ -85,15 +117,26 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		// 	return
 		// }
 
+		// result, err := slidingLuaScript.Run(
+		// 	ctx,
+		// 	l.client,
+		// 	[]string{key},
+		// 	now,
+		// 	l.window.Milliseconds(),
+		// 	l.limit,
+		// 	member,
+		// ).Result()
+
 		result, err := slidingLuaScript.Run(
 			ctx,
 			l.client,
 			[]string{key},
 			now,
-			l.window.Milliseconds(),
-			l.limit,
+			policy.Window.Milliseconds(),
+			policy.Limit,
 			member,
 		).Result()
+
 
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
@@ -106,16 +149,18 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		allowed := res[0].(int64)
 		currentCount := res[1].(int64)
 
-		remaining := l.limit - int(currentCount)
+		// remaining := l.limit - int(currentCount)
+		remaining := policy.Limit - int(currentCount)
 
-		resetTime := now + l.window.Milliseconds()
+		// resetTime := now + l.window.Milliseconds()
+		resetTime := now + policy.Window.Milliseconds()
 
-		c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", l.limit))
+		c.Header("X-RateLimit-Limit", fmt.Sprintf("%d", policy.Limit))
 		c.Header("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
 		c.Header("X-RateLimit-Reset", fmt.Sprintf("%d", resetTime))
 
 		if allowed == 0 {
-			c.Header("Retry-After", fmt.Sprintf("%f", l.window.Seconds()))
+			c.Header("Retry-After", fmt.Sprintf("%f", policy.Window.Seconds()))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error": "rate limit exceeded",
 			})
@@ -123,4 +168,11 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func detectTier(apiKey string) string {
+	if strings.HasPrefix(apiKey, "premium-") {
+		return "premium"
+	}
+	return "free"
 }

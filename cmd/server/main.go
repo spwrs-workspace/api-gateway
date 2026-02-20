@@ -20,10 +20,37 @@ func main() {
 
 	r := gin.New()
 
+	policyConfig := ratelimit.PolicyConfig{
+		Routes: map[string]map[string]ratelimit.Policy{
+			"/health": {
+				"free": {
+					Limit:  5,
+					Window: 10 * time.Second,
+				},
+				"premium": {
+					Limit:  20,
+					Window: 10 * time.Second,
+				},
+			},
+			"/orders": {
+				"free": {
+					Limit:  2,
+					Window: 10 * time.Second,
+				},
+				"premium": {
+					Limit:  10,
+					Window: 10 * time.Second,
+				},
+			},
+		},
+	}
+
+
 	// limiter := ratelimit.NewLimiter() // lack of centralized limiting inside multiple gateway instances
 	// limiter := ratelimit.NewRedisLimiter(redis.Client, 5, 10*time.Second) //boundry burst problem
 	// limiter := ratelimit.NewSlidingWindowLimiter(redis.Client, 5, 10*time.Second) // non atomic ops
-	limiter := ratelimit.NewSlidingLuaLimiter(redis.Client, 5, 10*time.Second)
+	// limiter := ratelimit.NewSlidingLuaLimiter(redis.Client, 5, 10*time.Second)
+	limiter := ratelimit.NewSlidingLuaLimiter(redis.Client, policyConfig)
 
 	r.Use(gin.Recovery())
 	r.Use(middleware.RequestID())
@@ -33,6 +60,11 @@ func main() {
 	r.Use(limiter.Middleware())
 
 	r.GET("/health", health.Handler)
+
+	r.GET("/orders", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "orders ok"})
+	})
+
 
 	log.Printf("server starting on :%s", cfg.ServerPort)
 	if err := r.Run(":" + cfg.ServerPort); err != nil {
