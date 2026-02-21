@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 	"strings"
+	"time"
+
+	"api-gateway/internal/metrics"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -23,21 +25,19 @@ type SlidingLuaLimiter struct {
 	policyConfig PolicyConfig
 }
 
-
-// func NewSlidingLuaLimiter(client *redis.Client, limit int, window time.Duration) *SlidingLuaLimiter {
-// 	return &SlidingLuaLimiter{
-// 		client: client,
-// 		limit:  limit,
-// 		window: window,
-// 	}
-// }
+//	func NewSlidingLuaLimiter(client *redis.Client, limit int, window time.Duration) *SlidingLuaLimiter {
+//		return &SlidingLuaLimiter{
+//			client: client,
+//			limit:  limit,
+//			window: window,
+//		}
+//	}
 func NewSlidingLuaLimiter(client *redis.Client, config PolicyConfig) *SlidingLuaLimiter {
 	return &SlidingLuaLimiter{
 		client:       client,
 		policyConfig: config,
 	}
 }
-
 
 var slidingLuaScript = redis.NewScript(`
 local key = KEYS[1]
@@ -65,6 +65,8 @@ return {1, count + 1}
 func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 
+		start := time.Now()
+
 		// apiKey := c.GetHeader("X-API-Key")
 		apiKey := c.GetHeader("X-API-Key")
 		route := c.FullPath()
@@ -84,7 +86,6 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 
 		// key := fmt.Sprintf("rate_limit:%s", apiKey)
 		key := fmt.Sprintf("rate_limit:%s:%s:%s", route, tier, apiKey)
-
 
 		now := time.Now().UnixMilli()
 		member := uuid.NewString()
@@ -137,7 +138,6 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 			member,
 		).Result()
 
-
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 				"error": "rate limiter error",
@@ -159,8 +159,17 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		c.Header("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
 		c.Header("X-RateLimit-Reset", fmt.Sprintf("%d", resetTime))
 
+		status := "allowed"
 		if allowed == 0 {
-			c.Header("Retry-After", fmt.Sprintf("%f", policy.Window.Seconds()))
+			status = "blocked"
+		}
+
+		metrics.RequestTotal.WithLabelValues(route, tier, status).Inc()
+		metrics.RequestDuration.WithLabelValues(route).Observe(time.Since(start).Seconds())
+
+		if allowed == 0 {
+			metrics.RateLimitBlocked.WithLabelValues(route, tier).Inc()
+			c.Header("Retry-After", fmt.Sprintf("%d", int(policy.Window.Seconds())))
 			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 				"error": "rate limit exceeded",
 			})
