@@ -24,6 +24,7 @@ type SlidingLuaLimiter struct {
 	client       *redis.Client
 	policyConfig PolicyConfig
 	failureMode  FailureMode
+	breaker      *CircuitBreaker
 }
 
 //	func NewSlidingLuaLimiter(client *redis.Client, limit int, window time.Duration) *SlidingLuaLimiter {
@@ -38,6 +39,11 @@ func NewSlidingLuaLimiter(client *redis.Client, config PolicyConfig, mode Failur
 		client:       client,
 		policyConfig: config,
 		failureMode:  mode,
+		breaker: &CircuitBreaker{
+			threshold: 3,                  // 3 consecutive failures
+			cooldown:  10 * time.Second,   // stay open for 10s
+			state:   "closed",
+		},
 	}
 }
 
@@ -130,6 +136,18 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		// 	member,
 		// ).Result()
 
+		if !l.breaker.AllowRequest() {
+			// breaker open
+			if l.failureMode == FailOpen {
+				c.Next()
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": "rate limiter unavailable",
+			})
+			return
+		}
+
 		result, err := slidingLuaScript.Run(
 			ctx,
 			l.client,
@@ -143,6 +161,8 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		if err != nil {
 			metrics.RedisErrorsTotal.Inc()
 
+			l.breaker.RecordFailure()
+
 			if l.failureMode == FailOpen {
 				// allow request, bypass limiter
 				c.Next()
@@ -155,6 +175,8 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 			})
 			return
 		}
+
+		l.breaker.RecordSuccess()
 
 		res := result.([]interface{})
 		allowed := res[0].(int64)
