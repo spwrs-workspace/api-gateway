@@ -23,6 +23,7 @@ import (
 type SlidingLuaLimiter struct {
 	client       *redis.Client
 	policyConfig PolicyConfig
+	failureMode  FailureMode
 }
 
 //	func NewSlidingLuaLimiter(client *redis.Client, limit int, window time.Duration) *SlidingLuaLimiter {
@@ -32,10 +33,11 @@ type SlidingLuaLimiter struct {
 //			window: window,
 //		}
 //	}
-func NewSlidingLuaLimiter(client *redis.Client, config PolicyConfig) *SlidingLuaLimiter {
+func NewSlidingLuaLimiter(client *redis.Client, config PolicyConfig, mode FailureMode) *SlidingLuaLimiter {
 	return &SlidingLuaLimiter{
 		client:       client,
 		policyConfig: config,
+		failureMode:  mode,
 	}
 }
 
@@ -139,6 +141,15 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		).Result()
 
 		if err != nil {
+			metrics.RedisErrorsTotal.Inc()
+
+			if l.failureMode == FailOpen {
+				// allow request, bypass limiter
+				c.Next()
+				return
+			}
+
+			// Fail closed
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 				"error": "rate limiter error",
 			})

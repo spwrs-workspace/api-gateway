@@ -29,10 +29,18 @@ var (
 		},
 		[]string{"route", "tier"},
 	)
+
+	RedisErrorsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "gateway_redis_errors_total",
+			Help: "Total Redis errors in rate limiter",
+		},
+	)
 )
 
 func Init() {
 	prometheus.MustRegister(RequestTotal)
 	prometheus.MustRegister(RequestDuration)
 	prometheus.MustRegister(RateLimitBlocked)
+	prometheus.MustRegister(RedisErrorsTotal)
 }

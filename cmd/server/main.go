@@ -64,7 +64,7 @@ func main() {
 	// limiter := ratelimit.NewRedisLimiter(redis.Client, 5, 10*time.Second) //boundry burst problem
 	// limiter := ratelimit.NewSlidingWindowLimiter(redis.Client, 5, 10*time.Second) // non atomic ops
 	// limiter := ratelimit.NewSlidingLuaLimiter(redis.Client, 5, 10*time.Second)
-	limiter := ratelimit.NewSlidingLuaLimiter(redis.Client, policyConfig)
+	limiter := ratelimit.NewSlidingLuaLimiter(redis.Client, policyConfig, ratelimit.FailOpen) // configurable
 
 	// Apply only to API group
 	api.Use(middleware.APIKeyAuth())
