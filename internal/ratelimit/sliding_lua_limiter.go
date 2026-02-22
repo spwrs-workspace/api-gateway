@@ -39,10 +39,17 @@ func NewSlidingLuaLimiter(client *redis.Client, config PolicyConfig, mode Failur
 		client:       client,
 		policyConfig: config,
 		failureMode:  mode,
+		// breaker: &CircuitBreaker{
+		// 	threshold: 3,                  // 3 consecutive failures
+		// 	cooldown:  10 * time.Second,   // stay open for 10s
+		// 	state:   "closed",
+		// },
 		breaker: &CircuitBreaker{
-			threshold: 3,                  // 3 consecutive failures
-			cooldown:  10 * time.Second,   // stay open for 10s
-			state:   "closed",
+			windowSize:     20,
+			errorThreshold: 0.5, // 50%
+			requests:       make([]bool, 20),
+			cooldown:       10 * time.Second,
+			state:          "closed",
 		},
 	}
 }
@@ -137,7 +144,6 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		// ).Result()
 
 		if !l.breaker.AllowRequest() {
-			// breaker open
 			if l.failureMode == FailOpen {
 				c.Next()
 				return
@@ -161,7 +167,8 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 		if err != nil {
 			metrics.RedisErrorsTotal.Inc()
 
-			l.breaker.RecordFailure()
+			// l.breaker.RecordFailure()
+			l.breaker.RecordResult(true)
 
 			if l.failureMode == FailOpen {
 				// allow request, bypass limiter
@@ -176,7 +183,8 @@ func (l *SlidingLuaLimiter) Middleware() gin.HandlerFunc {
 			return
 		}
 
-		l.breaker.RecordSuccess()
+		// l.breaker.RecordSuccess()
+		l.breaker.RecordResult(false)
 
 		res := result.([]interface{})
 		allowed := res[0].(int64)
