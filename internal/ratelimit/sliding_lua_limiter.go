@@ -45,9 +45,9 @@ func NewSlidingLuaLimiter(client *redis.Client, config PolicyConfig, mode Failur
 		// 	state:   "closed",
 		// },
 		breaker: &CircuitBreaker{
-			windowSize:     20,
-			errorThreshold: 0.5, // 50%
-			requests:       make([]bool, 20),
+			windowDuration: 10 * time.Second,
+			errorThreshold: 0.5,
+			minRequests:    10,
 			cooldown:       10 * time.Second,
 			state:          "closed",
 		},
